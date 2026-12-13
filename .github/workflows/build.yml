@@ -99,51 +99,163 @@ jobs:
           path: app
           retention-days: 7
 
-  package:
-    name: Package Windows exe
+  # One job per platform. Each is allowed to fail ("continue-on-error"): the run stays green and the release job
+  # lists the missing platform in the release notes instead. A job reports success through its "ok" output, which is
+  # only set by its last step.
+  package-windows:
+    name: Package Windows
     needs: site
     if: needs.site.outputs.build == 'true'
     runs-on: windows-latest
-    permissions:
-      contents: write   # to publish the release
+    continue-on-error: true
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"   # no code signing
       RF_VERSION: ${{ needs.site.outputs.version }}
     steps:
       - uses: actions/checkout@v4
-
       - uses: actions/download-artifact@v4
         with:
           name: app
           path: app
-
       - uses: actions/setup-node@v4
         with:
           node-version: 22
           cache: npm
-
       - run: npm ci
-
       - name: Build the portable exe
         shell: bash
         run: npx electron-builder --win portable --publish never --config.artifactName="RadioFoundry-Desktop-${RF_VERSION}-portable.exe"
-
       - uses: actions/upload-artifact@v4
         with:
-          name: RadioFoundry-Desktop-${{ needs.site.outputs.version }}
+          name: dist-windows
           path: dist/*-portable.exe
           retention-days: 30
+          if-no-files-found: error
+      - id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+        shell: bash
+
+  package-linux:
+    name: Package Linux
+    needs: site
+    if: needs.site.outputs.build == 'true'
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      RF_VERSION: ${{ needs.site.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the AppImage
+        run: npx electron-builder --linux AppImage --x64 --publish never --config.artifactName="RadioFoundry-Desktop-${RF_VERSION}-linux-x64.AppImage"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-linux
+          path: dist/*.AppImage
+          retention-days: 30
+          if-no-files-found: error
+      - id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  package-mac:
+    name: Package macOS
+    needs: site
+    if: needs.site.outputs.build == 'true'
+    runs-on: macos-latest
+    continue-on-error: true
+    outputs:
+      ok: ${{ steps.done.outputs.ok }}
+    env:
+      CSC_IDENTITY_AUTO_DISCOVERY: "false"
+      RF_VERSION: ${{ needs.site.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          name: app
+          path: app
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - name: Build the .app bundles (Apple Silicon and Intel)
+        run: npx electron-builder --mac dir --x64 --arm64 --publish never
+      - name: Ad-hoc sign and zip
+        run: scripts/package_mac.sh "$RF_VERSION"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist-mac
+          path: dist/*-mac-*.zip
+          retention-days: 30
+          if-no-files-found: error
+      - id: done
+        run: echo "ok=true" >> "$GITHUB_OUTPUT"
+
+  release:
+    name: Publish release
+    needs: [site, package-windows, package-linux, package-mac]
+    # Runs even when a platform job failed (that is the point); not when cancelled or when the site job failed.
+    if: ${{ !cancelled() && needs.site.result == 'success' && needs.site.outputs.release == 'true' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        continue-on-error: true   # a platform that failed has no artifact
+        with:
+          pattern: dist-*
+          merge-multiple: true
+          path: dist
+
+      - name: Write the release notes
+        env:
+          VERSION: ${{ needs.site.outputs.version }}
+          SHORT: ${{ needs.site.outputs.short }}
+          SHA: ${{ needs.site.outputs.upstream_sha }}
+          WINDOWS: ${{ needs.package-windows.outputs.ok }}
+          LINUX: ${{ needs.package-linux.outputs.ok }}
+          MAC: ${{ needs.package-mac.outputs.ok }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          if ! ls dist/* > /dev/null 2>&1; then
+            echo "::error::Every platform build failed, so there is nothing to release."
+            exit 1
+          fi
+          {
+            echo "Unofficial desktop build of the RadioFoundry web installer and Codeplug Editor."
+            echo
+            echo "Site files from RadioFoundry/RadioFoundry at [\`$SHORT\`](https://github.com/RadioFoundry/RadioFoundry/commit/$SHA) (\`$SHA\`)."
+            missing=""
+            [ "$WINDOWS" = "true" ] || missing="$missing Windows"
+            [ "$LINUX" = "true" ] || missing="$missing Linux"
+            [ "$MAC" = "true" ] || missing="$missing macOS"
+            if [ -n "$missing" ]; then
+              echo
+              echo "> **Not included in this release because the build failed:**$missing. See the [workflow run]($RUN_URL) for the log."
+            fi
+          } > notes.md
+          cat notes.md
 
       - name: Publish release
-        if: needs.site.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ needs.site.outputs.version }}
           target_commitish: ${{ github.sha }}
           name: RadioFoundry Desktop ${{ needs.site.outputs.version }}
           make_latest: true
-          files: dist/*-portable.exe
-          body: |
-            Unofficial desktop build of the RadioFoundry web installer and Codeplug Editor.
-
-            Site files from RadioFoundry/RadioFoundry at [`${{ needs.site.outputs.short }}`](https://github.com/RadioFoundry/RadioFoundry/commit/${{ needs.site.outputs.upstream_sha }}) (`${{ needs.site.outputs.upstream_sha }}`).
+          body_path: notes.md
+          files: dist/*

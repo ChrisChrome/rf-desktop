@@ -29,12 +29,26 @@
             "x64"
           ]
         }
-      ],
-      "artifactName": "RadioFoundry-Desktop-${version}-portable.exe"
+      ]
     },
     "electronLanguages": [
       "en-US"
-    ]
+    ],
+    "artifactName": "RadioFoundry-Desktop-${version}-${os}-${arch}.${ext}",
+    "linux": {
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "category": "Utility"
+    },
+    "mac": {
+      "category": "public.app-category.utilities"
+    }
   },
   "devDependencies": {
     "electron": "^45.7.0",
