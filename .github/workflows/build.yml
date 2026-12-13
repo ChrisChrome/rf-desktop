@@ -68,7 +68,7 @@ jobs:
           RUN_NUMBER: ${{ github.run_number }}
           GH_REPO: ${{ github.repository }}
           GH_TOKEN: ${{ github.token }}
-        run: scripts/decide_release.sh
+        run: bash scripts/decide_release.sh
 
       - uses: actions/setup-python@v5
         if: steps.decide.outputs.build == 'true'
@@ -195,7 +195,7 @@ jobs:
       - name: Build the .app bundles (Apple Silicon and Intel)
         run: npx electron-builder --mac dir --x64 --arm64 --publish never
       - name: Ad-hoc sign and zip
-        run: scripts/package_mac.sh "$RF_VERSION"
+        run: bash scripts/package_mac.sh "$RF_VERSION"
       - uses: actions/upload-artifact@v4
         with:
           name: dist-mac
