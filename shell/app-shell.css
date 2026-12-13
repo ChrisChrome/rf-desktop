@@ -1,0 +1,9 @@
+/* Desktop-app shell: hide the website chrome, show a two-button bar. */
+.skip, .site-header, .site-footer, main > .page-head { display: none !important; }
+#rf-app-bar {
+  position: sticky; top: 0; z-index: 20;
+  display: flex; gap: var(--space-2, .5rem); align-items: center;
+  padding: var(--space-2, .5rem) var(--space-4, 1rem);
+  background: var(--surface, #fff); border-bottom: 1px solid var(--border, #ddd);
+}
+#rf-app-bar a.btn { text-decoration: none; }
