@@ -12,6 +12,7 @@ the app needs, and packages the exe. Not affiliated with the RadioFoundry projec
 |---|---|
 | `.github/workflows/build.yml` | the build: `site` job (Linux) builds upstream's site, `package` job (Windows) makes the exe |
 | `UPSTREAM_REF` | the upstream branch, tag or commit to build (default `main`; pin a tag or commit for reproducible builds) |
+| `scripts/decide_release.sh` | compares upstream's short hash with this repo's releases to decide whether to build and release |
 | `scripts/assemble_app.py` | builds the upstream site and copies the needed folders into `app/` (never edits them) |
 | `scripts/check.js` | sanity check of `app/`: pages load, assets exist, the shell was injected |
 | `shell/` | the stripped-down look: CSS that hides the site chrome, and the two-button bar |
@@ -20,15 +21,22 @@ the app needs, and packages the exe. Not affiliated with the RadioFoundry projec
 
 ## Building with GitHub Actions
 
-1. Push this repo to GitHub.
-2. **Actions, Build desktop app, Run workflow.** Optionally give an upstream branch, tag or commit.
-3. Download the `RadioFoundry-Desktop-portable` artifact from the run.
+Push this repo to GitHub and it runs by itself:
 
-Push a tag such as `v1.0.0` to also attach the exe to a GitHub Release (the tag sets the app version). A pull request or
-push to `main` builds too. A weekly run rebuilds against upstream, so the check fails when upstream changes
-something this wrapper depends on; delete the `schedule` block to turn that off.
+- **Every 6 hours** it looks at upstream's latest commit. The release **version is that commit's 7-character hash**
+  (for example `a1b2c3d`). If this repo already has a release with that tag, nothing is built. If not, upstream has
+  changed, so it builds the exe and publishes a new release with the exe attached.
+- **Releases are only made for upstream changes.** A push or pull request here builds the exe as a downloadable
+  artifact (so you can check your changes) but does not publish a release.
+- **Run workflow by hand** (Actions, Build desktop app, Run workflow) to build now. Give an upstream branch, tag or
+  commit if you want something other than `UPSTREAM_REF`. Tick **force** to publish a release even though that upstream
+  commit already has one, for example after you changed the wrapper; that release is tagged `a1b2c3d-rN`.
 
-To change which RadioFoundry version is built, edit `UPSTREAM_REF`, or give a ref when you run the workflow by hand.
+`UPSTREAM_REF` (default `main`) is what the scheduled runs follow. Set it to a tag or commit to freeze the upstream
+version; the schedule then finds nothing new.
+
+GitHub switches off scheduled workflows on a repo with no activity for 60 days. If the schedule stops, re-enable it on
+the Actions tab.
 
 ## Building locally
 

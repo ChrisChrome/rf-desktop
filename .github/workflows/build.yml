@@ -7,26 +7,34 @@ on:
         description: "RadioFoundry branch, tag or commit to build (empty = the ref in UPSTREAM_REF)"
         required: false
         default: ""
+      force:
+        description: "Release even if this upstream commit already has a release (the tag gets an -rN suffix)"
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths-ignore: ["**.md"]
-    tags: ["v*"]
   pull_request:
   schedule:
-    - cron: "0 6 * * 1"   # Mondays: rebuild against upstream and notice when it drifts. Delete this to turn off.
+    - cron: "17 */6 * * *"   # every 6 hours: look for a new upstream commit; nothing is built when there is none
 
 permissions:
   contents: read
 
+# Never cancel a run that may be publishing a release; only superseded pull request builds are cancelled.
 concurrency:
-  group: build-${{ github.ref }}
-  cancel-in-progress: true
+  group: build-${{ github.event_name == 'pull_request' && github.ref || 'main' }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   site:
-    name: Build site from upstream
+    name: Check upstream and build site
     runs-on: ubuntu-latest
     outputs:
+      build: ${{ steps.decide.outputs.build }}
+      release: ${{ steps.decide.outputs.release }}
+      version: ${{ steps.decide.outputs.version }}
+      short: ${{ steps.decide.outputs.short }}
       upstream_sha: ${{ steps.sha.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
@@ -39,7 +47,7 @@ jobs:
           ref="$INPUT_REF"
           [ -n "$ref" ] || ref="$(tr -d '[:space:]' < UPSTREAM_REF)"
           echo "ref=$ref" >> "$GITHUB_OUTPUT"
-          echo "Building RadioFoundry at: $ref"
+          echo "Upstream ref: $ref"
 
       - name: Check out RadioFoundry
         uses: actions/checkout@v4
@@ -51,24 +59,41 @@ jobs:
       - id: sha
         run: echo "sha=$(git -C upstream rev-parse HEAD)" >> "$GITHUB_OUTPUT"
 
+      - name: Has upstream changed since the last release?
+        id: decide
+        env:
+          UPSTREAM_SHA: ${{ steps.sha.outputs.sha }}
+          EVENT_NAME: ${{ github.event_name }}
+          FORCE: ${{ inputs.force }}
+          RUN_NUMBER: ${{ github.run_number }}
+          GH_REPO: ${{ github.repository }}
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/decide_release.sh
+
       - uses: actions/setup-python@v5
+        if: steps.decide.outputs.build == 'true'
         with:
           python-version: "3.12"
 
       - name: Install the site generator's dependencies
+        if: steps.decide.outputs.build == 'true'
         run: pip install -r upstream/site/requirements.txt
 
       - name: Build the site and assemble app/
+        if: steps.decide.outputs.build == 'true'
         run: python3 scripts/assemble_app.py upstream
 
       - uses: actions/setup-node@v4
+        if: steps.decide.outputs.build == 'true'
         with:
           node-version: 22
 
       - name: Check the assembled app
+        if: steps.decide.outputs.build == 'true'
         run: node scripts/check.js app
 
       - uses: actions/upload-artifact@v4
+        if: steps.decide.outputs.build == 'true'
         with:
           name: app
           path: app
@@ -77,11 +102,13 @@ jobs:
   package:
     name: Package Windows exe
     needs: site
+    if: needs.site.outputs.build == 'true'
     runs-on: windows-latest
     permissions:
-      contents: write   # to attach the exe to a release on tags
+      contents: write   # to publish the release
     env:
       CSC_IDENTITY_AUTO_DISCOVERY: "false"   # no code signing
+      RF_VERSION: ${{ needs.site.outputs.version }}
     steps:
       - uses: actions/checkout@v4
 
@@ -95,25 +122,28 @@ jobs:
           node-version: 22
           cache: npm
 
-      - name: Set the version from the tag
-        if: startsWith(github.ref, 'refs/tags/v')
-        shell: bash
-        run: npm pkg set version="${GITHUB_REF_NAME#v}"
-
       - run: npm ci
 
       - name: Build the portable exe
-        run: npx electron-builder --win portable --publish never
+        shell: bash
+        run: npx electron-builder --win portable --publish never --config.artifactName="RadioFoundry-Desktop-${RF_VERSION}-portable.exe"
 
       - uses: actions/upload-artifact@v4
         with:
-          name: RadioFoundry-Desktop-portable
+          name: RadioFoundry-Desktop-${{ needs.site.outputs.version }}
           path: dist/*-portable.exe
           retention-days: 30
 
-      - name: Attach to the release
-        if: startsWith(github.ref, 'refs/tags/v')
+      - name: Publish release
+        if: needs.site.outputs.release == 'true'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ needs.site.outputs.version }}
+          target_commitish: ${{ github.sha }}
+          name: RadioFoundry Desktop ${{ needs.site.outputs.version }}
+          make_latest: true
           files: dist/*-portable.exe
-          body: "Unofficial desktop build. Site files from RadioFoundry/RadioFoundry at ${{ needs.site.outputs.upstream_sha }}."
+          body: |
+            Unofficial desktop build of the RadioFoundry web installer and Codeplug Editor.
+
+            Site files from RadioFoundry/RadioFoundry at [`${{ needs.site.outputs.short }}`](https://github.com/RadioFoundry/RadioFoundry/commit/${{ needs.site.outputs.upstream_sha }}) (`${{ needs.site.outputs.upstream_sha }}`).
