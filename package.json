@@ -1,0 +1,43 @@
+{
+  "name": "radiofoundry-desktop",
+  "version": "1.0.0",
+  "description": "Unofficial desktop wrapper for the RadioFoundry web installer and Codeplug Editor",
+  "main": "main.js",
+  "author": "",
+  "license": "MIT",
+  "scripts": {
+    "start": "electron .",
+    "assemble": "python3 scripts/assemble_app.py",
+    "check": "node scripts/check.js app",
+    "dist": "electron-builder --win portable --publish never"
+  },
+  "build": {
+    "appId": "org.example.radiofoundry.desktop",
+    "productName": "RadioFoundry Desktop",
+    "files": [
+      "main.js",
+      "server.js",
+      "package.json",
+      "shell/**/*",
+      "app/**/*"
+    ],
+    "win": {
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        }
+      ],
+      "artifactName": "RadioFoundry-Desktop-${version}-portable.exe"
+    },
+    "electronLanguages": [
+      "en-US"
+    ]
+  },
+  "devDependencies": {
+    "electron": "^45.7.0",
+    "electron-builder": "^26.18.0"
+  }
+}
